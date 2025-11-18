@@ -3,22 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Snake vs Gemini</title>
+  <title>Snake IA - Reinforcement Learning</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>Snake vs Gemini</h1>
-      <p class="subtitle">Jugador vs IA en tiempo real</p>
+      <h1>Snake IA RL</h1>
+      <p class="subtitle">Jugador vs IA con aprendizaje por refuerzo</p>
     </div>
     <div class="controls">
-      <label class="apikey-label" for="apikey">Gemini API Key</label>
-      <div class="input-row">
-        <input id="apikey" type="password" placeholder="Ingresa tu API Key" autocomplete="off" />
-        <button id="saveKey" class="primary">Validar</button>
+      <div class="control-row">
+        <label for="algo" class="control-label">Algoritmo</label>
+        <select id="algo" aria-label="Algoritmo de entrenamiento">
+          <option value="ppo">PPO</option>
+          <option value="a2c">A2C</option>
+          <option value="actor-critic">Actor-Critic</option>
+        </select>
       </div>
-      <p class="error" id="keyError" role="alert" aria-live="polite"></p>
+      <div class="control-row compact">
+        <div class="stat">Episodio: <span id="episode">0</span></div>
+        <div class="stat">Exploración: <span id="exploration">0%</span></div>
+        <div class="stat">Prom. recompensa: <span id="avgReward">0</span></div>
+      </div>
+      <div class="control-row actions">
+        <button id="resetModel" class="ghost" aria-label="Reiniciar modelo">Reiniciar modelo</button>
+        <button id="fullscreen" class="ghost" aria-label="Pantalla completa">⛶</button>
+      </div>
     </div>
   </header>
 
@@ -27,8 +38,7 @@
       <div class="hud">
         <div class="score" aria-live="polite">Jugador: <span id="playerScore">0</span></div>
         <div class="score" aria-live="polite">IA: <span id="aiScore">0</span></div>
-        <div class="ping" aria-live="polite">Ping Gemini: <span id="ping">–</span></div>
-        <button id="fullscreen" class="ghost" aria-label="Pantalla completa">⛶</button>
+        <div class="score" aria-live="polite">Velocidad: <span id="speed">0</span> FPS</div>
       </div>
       <div class="canvas-wrapper">
         <canvas id="board" aria-label="Tablero de juego" role="img"></canvas>
@@ -40,7 +50,7 @@
           </div>
         </div>
       </div>
-      <div class="touch-area" id="touchArea"></div>
+      <div class="touch-area" id="touchArea" aria-label="Área de gestos táctiles"></div>
     </section>
 
     <section class="controls-panel">

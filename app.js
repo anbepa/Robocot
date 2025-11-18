@@ -6,13 +6,15 @@ const modalMessage = document.getElementById('modalMessage');
 const retryBtn = document.getElementById('retry');
 const playerScoreEl = document.getElementById('playerScore');
 const aiScoreEl = document.getElementById('aiScore');
-const pingEl = document.getElementById('ping');
-const keyInput = document.getElementById('apikey');
-const saveKeyBtn = document.getElementById('saveKey');
-const keyError = document.getElementById('keyError');
+const speedEl = document.getElementById('speed');
 const fullscreenBtn = document.getElementById('fullscreen');
 const touchArea = document.getElementById('touchArea');
 const dpad = document.querySelector('.dpad');
+const algoSelect = document.getElementById('algo');
+const episodeEl = document.getElementById('episode');
+const explorationEl = document.getElementById('exploration');
+const avgRewardEl = document.getElementById('avgReward');
+const resetModelBtn = document.getElementById('resetModel');
 
 const directions = {
   up: { x: 0, y: -1 },
@@ -31,12 +33,69 @@ const state = {
   aiDir: 'left',
   food: { x: 10, y: 10 },
   lastTime: 0,
-  tickMs: 170,
+  tickMs: 120,
   accum: 0,
   pendingPlayerDir: 'right',
-  geminiKey: '',
-  aiLatency: null
+  episode: 0,
+  fpsSamples: [],
+  lastFrameTime: performance.now(),
+  rl: {
+    algorithm: 'ppo',
+    featureSize: 12,
+    gamma: 0.96,
+    learningRate: 0.005,
+    epsilon: 0.2,
+    entropy: 0.01,
+    epsilonDecay: 0.995,
+    minEpsilon: 0.05,
+    actorWeights: null,
+    actorBias: null,
+    criticWeights: null,
+    criticBias: 0,
+    buffer: [],
+    rewardsWindow: []
+  }
 };
+
+function initWeights() {
+  const { featureSize } = state.rl;
+  state.rl.actorWeights = Array.from({ length: 4 }, () =>
+    Array.from({ length: featureSize }, () => (Math.random() - 0.5) * 0.2)
+  );
+  state.rl.actorBias = Array.from({ length: 4 }, () => 0);
+  state.rl.criticWeights = Array.from({ length: featureSize }, () => (Math.random() - 0.5) * 0.2);
+  state.rl.criticBias = 0;
+}
+
+function saveModel() {
+  const payload = {
+    actorWeights: state.rl.actorWeights,
+    actorBias: state.rl.actorBias,
+    criticWeights: state.rl.criticWeights,
+    criticBias: state.rl.criticBias,
+    epsilon: state.rl.epsilon
+  };
+  localStorage.setItem('snake-rl-model', JSON.stringify(payload));
+}
+
+function loadModel() {
+  const saved = localStorage.getItem('snake-rl-model');
+  if (!saved) {
+    initWeights();
+    return;
+  }
+  try {
+    const data = JSON.parse(saved);
+    state.rl.actorWeights = data.actorWeights;
+    state.rl.actorBias = data.actorBias;
+    state.rl.criticWeights = data.criticWeights;
+    state.rl.criticBias = data.criticBias;
+    state.rl.epsilon = data.epsilon ?? state.rl.epsilon;
+  } catch (err) {
+    console.warn('Fallo al cargar modelo, reiniciando', err);
+    initWeights();
+  }
+}
 
 function resizeCanvas() {
   const wrapper = document.querySelector('.canvas-wrapper');
@@ -103,7 +162,6 @@ function render() {
   ctx.save();
   ctx.scale(devicePixelRatio, devicePixelRatio);
 
-  // Grid background
   ctx.fillStyle = 'rgba(255,255,255,0.03)';
   for (let x = 0; x < state.gridSize; x++) {
     for (let y = 0; y < state.gridSize; y++) {
@@ -128,7 +186,7 @@ function setPlayerDirection(dir) {
     left: 'right',
     right: 'left'
   };
-  if (opposite[dir] === state.playerDir) return; // prevent 180°
+  if (opposite[dir] === state.playerDir) return;
   state.pendingPlayerDir = dir;
 }
 
@@ -137,6 +195,7 @@ function vibrate(ms = 25) {
 }
 
 function handleSwipe(start, end) {
+  if (!start || !end) return;
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return;
@@ -146,19 +205,6 @@ function handleSwipe(start, end) {
   } else {
     setPlayerDirection(dy > 0 ? 'down' : 'up');
   }
-}
-
-function handleKeyValidation() {
-  const value = keyInput.value.trim();
-  const isValid = /^AIza[0-9A-Za-z_\-]{10,}$/.test(value);
-  if (!isValid) {
-    keyError.textContent = 'API KEY inválida';
-    state.geminiKey = '';
-    return;
-  }
-  keyError.textContent = '';
-  state.geminiKey = value;
-  startGame();
 }
 
 function showOverlay(title, message) {
@@ -207,65 +253,112 @@ function safeDirections(snake) {
   });
 }
 
-function fallbackAiDirection() {
-  const options = safeDirections(state.ai);
-  if (options.length === 0) return state.aiDir;
+function computeFeatures() {
+  const head = state.ai[0];
+  const playerHead = state.player[0];
   const food = state.food;
-  options.sort((a, b) => {
-    const va = directions[a];
-    const vb = directions[b];
-    const aDist = Math.abs(state.ai[0].x + va.x - food.x) + Math.abs(state.ai[0].y + va.y - food.y);
-    const bDist = Math.abs(state.ai[0].x + vb.x - food.x) + Math.abs(state.ai[0].y + vb.y - food.y);
-    return aDist - bDist;
-  });
-  return options[0];
+  const dangerUp = collisionAt({ x: head.x, y: head.y - 1 });
+  const dangerDown = collisionAt({ x: head.x, y: head.y + 1 });
+  const dangerLeft = collisionAt({ x: head.x - 1, y: head.y });
+  const dangerRight = collisionAt({ x: head.x + 1, y: head.y });
+
+  return [
+    head.x / state.gridSize,
+    head.y / state.gridSize,
+    food.x / state.gridSize,
+    food.y / state.gridSize,
+    playerHead.x / state.gridSize,
+    playerHead.y / state.gridSize,
+    dangerUp ? 1 : 0,
+    dangerDown ? 1 : 0,
+    dangerLeft ? 1 : 0,
+    dangerRight ? 1 : 0,
+    Math.cos(Object.keys(directions).indexOf(state.aiDir) * Math.PI * 0.5),
+    Math.sin(Object.keys(directions).indexOf(state.aiDir) * Math.PI * 0.5)
+  ];
 }
 
-async function requestGeminiDirection() {
-  if (!state.geminiKey) return fallbackAiDirection();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 300);
-  const start = performance.now();
+function softmax(logits) {
+  const max = Math.max(...logits);
+  const exps = logits.map((l) => Math.exp(l - max));
+  const sum = exps.reduce((a, b) => a + b, 0);
+  return exps.map((e) => e / sum);
+}
 
-  const gameState = {
-    gridSize: state.gridSize,
-    food: state.food,
-    player: { body: state.player, direction: state.playerDir },
-    ai: { body: state.ai, direction: state.aiDir },
-    obstacles: [...state.player.slice(1), ...state.ai.slice(1)]
-  };
-  const prompt = `Eres una IA que controla una serpiente en Snake. El jugador está en un celular así que tus decisiones deben ser rápidas (<300ms).\nResponde solo: up, down, left o right.\n\nEvita morir. Acércate a la comida. Bloquea al jugador si es seguro.\n\nEstado del juego:\n${JSON.stringify(gameState)}`;
-
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${state.geminiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-        signal: controller.signal
-      }
-    );
-    clearTimeout(timeout);
-    state.aiLatency = Math.round(performance.now() - start);
-    pingEl.textContent = `${state.aiLatency} ms`;
-
-    if (!res.ok) throw new Error('Respuesta inválida');
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim()?.toLowerCase();
-    if (!directions[text]) return fallbackAiDirection();
-    const safe = safeDirections(state.ai);
-    return safe.includes(text) ? text : fallbackAiDirection();
-  } catch (err) {
-    clearTimeout(timeout);
-    if (err.name === 'AbortError') {
-      pingEl.textContent = '300ms+';
-    } else {
-      pingEl.textContent = 'fallback';
-    }
-    state.aiLatency = null;
-    return fallbackAiDirection();
+function policy(features) {
+  const logits = state.rl.actorWeights.map((weights, idx) => {
+    const dot = weights.reduce((acc, w, i) => acc + w * features[i], 0) + state.rl.actorBias[idx];
+    return dot;
+  });
+  const probs = softmax(logits);
+  let best = probs
+    .map((p, i) => ({ p, dir: Object.keys(directions)[i] }))
+    .sort((a, b) => b.p - a.p);
+  const random = Math.random();
+  if (random < state.rl.epsilon) {
+    best = best.sort(() => Math.random() - 0.5);
   }
+  const chosen = best[0];
+  const logProb = Math.log(chosen.p + 1e-9);
+  const value = features.reduce((acc, f, i) => acc + f * state.rl.criticWeights[i], state.rl.criticBias);
+  const entropy = -probs.reduce((acc, p) => acc + p * Math.log(p + 1e-9), 0);
+  return { action: chosen.dir, logProb, value, entropy };
+}
+
+function rewardShaping(aiNext, playerNext, invalidMove) {
+  const foodDistBefore = Math.abs(state.ai[0].x - state.food.x) + Math.abs(state.ai[0].y - state.food.y);
+  const foodDistAfter = Math.abs(aiNext.x - state.food.x) + Math.abs(aiNext.y - state.food.y);
+  let reward = 0.1; // stay alive
+  if (invalidMove) reward -= 2;
+  if (foodDistAfter < foodDistBefore) reward += 1;
+  if (foodDistAfter > foodDistBefore) reward -= 1;
+  if (aiNext.x === state.food.x && aiNext.y === state.food.y) reward += 10;
+  if (playerNext && playerNext.x === state.food.x && playerNext.y === state.food.y) reward -= 3;
+  return reward;
+}
+
+function updateRL(done) {
+  if (!done) return;
+  const buffer = state.rl.buffer;
+  if (buffer.length === 0) return;
+  const { gamma, learningRate, algorithm } = state.rl;
+
+  let nextReturn = 0;
+  for (let i = buffer.length - 1; i >= 0; i--) {
+    const step = buffer[i];
+    nextReturn = step.reward + gamma * nextReturn * (step.done ? 0 : 1);
+    step.return = nextReturn;
+    step.advantage = step.return - step.value;
+  }
+
+  buffer.forEach((step) => {
+    const lr = learningRate;
+    state.rl.criticWeights = state.rl.criticWeights.map((w, idx) => w + lr * step.advantage * step.features[idx]);
+    state.rl.criticBias += lr * step.advantage;
+
+    const probs = softmax(
+      state.rl.actorWeights.map((weights, idx) =>
+        weights.reduce((acc, w, i) => acc + w * step.features[i], 0) + state.rl.actorBias[idx]
+      )
+    );
+    const currentProb = probs[step.actionIdx];
+    let ratio = Math.exp(Math.log(currentProb + 1e-9) - step.logProb);
+    if (algorithm === 'ppo') {
+      ratio = Math.min(Math.max(ratio, 1 - state.rl.epsilon), 1 + state.rl.epsilon);
+    }
+    const advantage = step.advantage;
+    const actorGradient = ratio * advantage + state.rl.entropy * step.entropy;
+    state.rl.actorWeights[step.actionIdx] = state.rl.actorWeights[step.actionIdx].map(
+      (w, idx) => w + lr * actorGradient * step.features[idx]
+    );
+    state.rl.actorBias[step.actionIdx] += lr * actorGradient;
+  });
+
+  state.rl.epsilon = Math.max(state.rl.minEpsilon, state.rl.epsilon * state.rl.epsilonDecay);
+  state.rl.rewardsWindow.push(buffer.reduce((acc, s) => acc + s.reward, 0));
+  if (state.rl.rewardsWindow.length > 30) state.rl.rewardsWindow.shift();
+  saveModel();
+  state.rl.buffer = [];
 }
 
 function checkCollisions(playerNext, aiNext) {
@@ -286,56 +379,104 @@ function checkCollisions(playerNext, aiNext) {
   return { result: 'continue' };
 }
 
+function actionIndex(dir) {
+  return Object.keys(directions).indexOf(dir);
+}
+
 async function tick() {
   state.playerDir = state.pendingPlayerDir;
-  const aiDir = await requestGeminiDirection();
-  state.aiDir = aiDir;
+  const features = computeFeatures();
+  const { action, logProb, value, entropy } = policy(features);
+
+  let chosenDir = action;
+  let invalidMove = false;
+  const allowed = safeDirections(state.ai);
+  if (!allowed.includes(chosenDir) && allowed.length > 0) {
+    invalidMove = true;
+    chosenDir = allowed[0];
+  }
+  state.aiDir = chosenDir;
 
   const playerNext = {
     x: state.player[0].x + directions[state.playerDir].x,
     y: state.player[0].y + directions[state.playerDir].y
   };
   const aiNext = {
-    x: state.ai[0].x + directions[aiDir].x,
-    y: state.ai[0].y + directions[aiDir].y
+    x: state.ai[0].x + directions[chosenDir].x,
+    y: state.ai[0].y + directions[chosenDir].y
   };
 
   const collisions = checkCollisions(playerNext, aiNext);
+  let reward = rewardShaping(aiNext, playerNext, invalidMove);
+
   if (collisions.result === 'lose') {
-    vibrate(40);
-    showOverlay('Game Over', `${collisions.reason}. Toca reintentar.`);
-    state.running = false;
-    return;
+    reward -= 50;
   }
   if (collisions.result === 'win') {
-    vibrate(40);
-    showOverlay('¡Victoria!', collisions.reason);
-    state.running = false;
-    return;
+    reward += 20;
   }
 
   const playerEats = playerNext.x === state.food.x && playerNext.y === state.food.y;
   const aiEats = aiNext.x === state.food.x && aiNext.y === state.food.y;
+  if (aiEats) reward += 10;
+  if (playerEats) reward -= 5;
+
+  const done = collisions.result !== 'continue';
+
+  state.rl.buffer.push({
+    features: [...features],
+    actionIdx: actionIndex(action),
+    reward,
+    logProb,
+    value,
+    entropy,
+    done
+  });
 
   moveSnake(state.player, state.playerDir, playerEats);
-  moveSnake(state.ai, aiDir, aiEats);
+  moveSnake(state.ai, chosenDir, aiEats);
 
   if (playerEats || aiEats) {
     spawnFood();
     updateScores();
     vibrate(20);
   }
+
+  if (collisions.result === 'lose') {
+    vibrate(40);
+    showOverlay('Game Over', `${collisions.reason}. Toca reintentar.`);
+    state.running = false;
+  }
+  if (collisions.result === 'win') {
+    vibrate(40);
+    showOverlay('¡Victoria!', collisions.reason);
+    state.running = false;
+  }
+
+  if (!state.running) {
+    updateRL(true);
+    state.episode += 1;
+    episodeEl.textContent = state.episode;
+    updateHUD();
+    return;
+  }
 }
 
-async function loop(timestamp) {
+function loop(timestamp) {
   if (!state.running) return;
   const delta = timestamp - state.lastTime;
+  const frameDelta = timestamp - state.lastFrameTime;
   state.lastTime = timestamp;
   state.accum += delta;
+  state.lastFrameTime = timestamp;
+  state.fpsSamples.push(1000 / Math.max(frameDelta, 1));
+  if (state.fpsSamples.length > 30) state.fpsSamples.shift();
+  const avgFps = Math.round(state.fpsSamples.reduce((a, b) => a + b, 0) / state.fpsSamples.length);
+  speedEl.textContent = avgFps;
 
   if (state.accum >= state.tickMs) {
     state.accum = 0;
-    await tick();
+    tick();
   }
 
   render();
@@ -345,6 +486,7 @@ async function loop(timestamp) {
 function startGame() {
   resizeCanvas();
   resetSnakes();
+  state.rl.buffer = [];
   updateScores();
   state.running = true;
   state.lastTime = performance.now();
@@ -352,14 +494,28 @@ function startGame() {
 }
 
 function restart() {
-  if (!state.geminiKey) {
-    keyError.textContent = 'API KEY inválida';
-    showOverlay('API KEY requerida', 'Ingresa una API Key válida para jugar.');
-    return;
-  }
-  showOverlay('Reiniciando', 'Nueva partida lista.');
   overlay.hidden = true;
   startGame();
+}
+
+function resetModel() {
+  initWeights();
+  state.rl.epsilon = 0.2;
+  state.rl.rewardsWindow = [];
+  state.episode = 0;
+  state.rl.buffer = [];
+  saveModel();
+  episodeEl.textContent = '0';
+  avgRewardEl.textContent = '0';
+}
+
+function updateHUD() {
+  explorationEl.textContent = `${Math.round(state.rl.epsilon * 100)}%`;
+  const avg =
+    state.rl.rewardsWindow.length === 0
+      ? 0
+      : (state.rl.rewardsWindow.reduce((a, b) => a + b, 0) / state.rl.rewardsWindow.length).toFixed(2);
+  avgRewardEl.textContent = avg;
 }
 
 // Event bindings
@@ -369,10 +525,6 @@ window.addEventListener('resize', () => {
 });
 
 retryBtn.addEventListener('click', restart);
-saveKeyBtn.addEventListener('click', handleKeyValidation);
-keyInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') handleKeyValidation();
-});
 
 dpad.addEventListener('click', (e) => {
   const dir = e.target.getAttribute('data-dir');
@@ -387,19 +539,31 @@ document.addEventListener('keydown', (e) => {
 let touchStart = null;
 const touchableElements = [canvas, touchArea];
 touchableElements.forEach((el) => {
-  el.addEventListener('touchstart', (e) => {
-    const t = e.changedTouches[0];
-    touchStart = { x: t.clientX, y: t.clientY, time: performance.now() };
-  });
-  el.addEventListener('touchmove', (e) => {
-    e.preventDefault();
-  }, { passive: false });
-  el.addEventListener('touchend', (e) => {
-    const t = e.changedTouches[0];
-    const end = { x: t.clientX, y: t.clientY, time: performance.now() };
-    handleSwipe(touchStart, end);
-    touchStart = null;
-  });
+  el.addEventListener(
+    'touchstart',
+    (e) => {
+      const t = e.changedTouches[0];
+      touchStart = { x: t.clientX, y: t.clientY, time: performance.now() };
+    },
+    { passive: true }
+  );
+  el.addEventListener(
+    'touchmove',
+    (e) => {
+      e.preventDefault();
+    },
+    { passive: false }
+  );
+  el.addEventListener(
+    'touchend',
+    (e) => {
+      const t = e.changedTouches[0];
+      const end = { x: t.clientX, y: t.clientY, time: performance.now() };
+      handleSwipe(touchStart, end);
+      touchStart = null;
+    },
+    { passive: true }
+  );
 });
 
 fullscreenBtn.addEventListener('click', async () => {
@@ -411,7 +575,20 @@ fullscreenBtn.addEventListener('click', async () => {
   }
 });
 
-// Initial paint
-resizeCanvas();
-render();
-showOverlay('API KEY requerida', 'Valida tu API KEY de Gemini para empezar.');
+algoSelect.addEventListener('change', (e) => {
+  state.rl.algorithm = e.target.value;
+});
+
+resetModelBtn.addEventListener('click', resetModel);
+
+function bootstrap() {
+  loadModel();
+  updateHUD();
+  resizeCanvas();
+  render();
+  startGame();
+}
+
+setInterval(updateHUD, 500);
+
+bootstrap();
