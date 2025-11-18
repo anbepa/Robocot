@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Snake vs Gemini</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Snake vs Gemini</h1>
+      <p class="subtitle">Jugador vs IA en tiempo real</p>
+    </div>
+    <div class="controls">
+      <label class="apikey-label" for="apikey">Gemini API Key</label>
+      <div class="input-row">
+        <input id="apikey" type="password" placeholder="Ingresa tu API Key" autocomplete="off" />
+        <button id="saveKey" class="primary">Validar</button>
+      </div>
+      <p class="error" id="keyError" role="alert" aria-live="polite"></p>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="game-panel">
+      <div class="hud">
+        <div class="score" aria-live="polite">Jugador: <span id="playerScore">0</span></div>
+        <div class="score" aria-live="polite">IA: <span id="aiScore">0</span></div>
+        <div class="ping" aria-live="polite">Ping Gemini: <span id="ping">–</span></div>
+        <button id="fullscreen" class="ghost" aria-label="Pantalla completa">⛶</button>
+      </div>
+      <div class="canvas-wrapper">
+        <canvas id="board" aria-label="Tablero de juego" role="img"></canvas>
+        <div class="overlay" id="overlay" hidden>
+          <div class="modal" role="dialog" aria-modal="true">
+            <h2 id="modalTitle">Game Over</h2>
+            <p id="modalMessage">Toca para reintentar</p>
+            <button id="retry" class="primary large">Reintentar</button>
+          </div>
+        </div>
+      </div>
+      <div class="touch-area" id="touchArea"></div>
+    </section>
+
+    <section class="controls-panel">
+      <div class="dpad" aria-label="Controles táctiles">
+        <button data-dir="up" aria-label="Arriba">▲</button>
+        <div class="middle-row">
+          <button data-dir="left" aria-label="Izquierda">◀</button>
+          <button data-dir="right" aria-label="Derecha">▶</button>
+        </div>
+        <button data-dir="down" aria-label="Abajo">▼</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>
