@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HU_YOLO_CAM_001 - Detección en tiempo real</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="libs/ort.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="title">
+      <h1>Detección en tiempo real</h1>
+      <p>On-device YOLO (offline) • Android/iOS/Web</p>
+    </div>
+    <div class="thresholds">
+      <label>
+        Confianza
+        <input id="confidence" type="range" min="0.1" max="0.9" step="0.05" value="0.5" />
+        <span id="confidence-value">0.50</span>
+      </label>
+      <label>
+        IoU
+        <input id="iou" type="range" min="0.1" max="0.9" step="0.05" value="0.5" />
+        <span id="iou-value">0.50</span>
+      </label>
+      <button id="reload-model" type="button">Recargar modelo</button>
+    </div>
+  </header>
+
+  <main class="app-grid">
+    <section class="video-section">
+      <div class="video-wrapper">
+        <video id="camera" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div id="camera-error" class="banner hidden">No se pudo iniciar la cámara.</div>
+        <div id="model-error" class="banner warning hidden">Falta el modelo o la librería ORT. Descarga los recursos para funcionar offline.</div>
+      </div>
+      <div class="stats">
+        <div class="stat-card">
+          <span class="label">FPS estimados</span>
+          <span id="fps" class="value">--</span>
+        </div>
+        <div class="stat-card">
+          <span class="label">Inferencias/seg</span>
+          <span id="ips" class="value">--</span>
+        </div>
+        <div class="stat-card">
+          <span class="label">Total objetos</span>
+          <span id="total" class="value">--</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="panel">
+        <h2>Conteo por categoría</h2>
+        <ul id="counts" class="counts-list"></ul>
+      </div>
+      <div class="panel">
+        <h2>Registro</h2>
+        <div id="logs" class="logs"></div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="app-footer">
+    <p>Funciona 100% offline si descargas <code>web/libs/ort.min.js</code> y <code>web/models/yolov8n.onnx</code> en el dispositivo.</p>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
