@@ -6,11 +6,16 @@ const logsEl = document.getElementById('logs');
 const fpsEl = document.getElementById('fps');
 const ipsEl = document.getElementById('ips');
 const totalEl = document.getElementById('total');
+const statusMessage = document.getElementById('status-message');
+const cameraStatus = document.getElementById('camera-status');
+const modelStatus = document.getElementById('model-status');
+const inferenceStatus = document.getElementById('inference-status');
 const confidenceInput = document.getElementById('confidence');
 const iouInput = document.getElementById('iou');
 const confidenceValue = document.getElementById('confidence-value');
 const iouValue = document.getElementById('iou-value');
 const reloadBtn = document.getElementById('reload-model');
+const clearLogsBtn = document.getElementById('clear-logs');
 const cameraError = document.getElementById('camera-error');
 const modelError = document.getElementById('model-error');
 
@@ -32,6 +37,11 @@ let inferenceCount = 0;
 let fpsSamples = [];
 let countsByClass = new Map();
 
+function setBadge(el, text, state = 'muted') {
+  el.textContent = text;
+  el.dataset.state = state;
+}
+
 function log(message) {
   const time = new Date().toLocaleTimeString();
   logsEl.textContent = `[${time}] ${message}\n${logsEl.textContent}`;
@@ -49,8 +59,11 @@ async function setupCamera() {
     await video.play();
     resizeCanvas();
     cameraError.classList.add('hidden');
+    setBadge(cameraStatus, 'Cámara lista', 'success');
+    log('Cámara iniciada correctamente.');
   } catch (err) {
     cameraError.classList.remove('hidden');
+    setBadge(cameraStatus, 'Cámara no disponible', 'error');
     log(`Error cámara: ${err.message}`);
   }
 }
@@ -61,9 +74,20 @@ function resizeCanvas() {
   canvas.height = rect.height;
 }
 
+function getWorkingCanvas() {
+  if (typeof OffscreenCanvas === 'function') {
+    return new OffscreenCanvas(inputSize, inputSize);
+  }
+  const elementCanvas = document.createElement('canvas');
+  elementCanvas.width = inputSize;
+  elementCanvas.height = inputSize;
+  return elementCanvas;
+}
+
 async function loadModel() {
   if (!window.ort || !window.ort.InferenceSession) {
     modelError.classList.remove('hidden');
+    setBadge(modelStatus, 'ORT no encontrado', 'warning');
     log('No se encontró ort.min.js. Descarga la librería para funcionar offline.');
     return;
   }
@@ -73,15 +97,18 @@ async function loadModel() {
       executionProviders: ['wasm'],
     });
     modelError.classList.add('hidden');
+    setBadge(modelStatus, 'Modelo YOLO cargado', 'success');
     log('Modelo YOLO cargado.');
   } catch (err) {
     modelError.classList.remove('hidden');
+    setBadge(modelStatus, 'Error al cargar modelo', 'error');
     log(`Error al cargar modelo: ${err.message}`);
   }
 }
 
 function preprocess() {
-  const offscreen = new OffscreenCanvas(inputSize, inputSize);
+  if (!video.videoWidth || !video.videoHeight) return null;
+  const offscreen = getWorkingCanvas();
   const offCtx = offscreen.getContext('2d');
   offCtx.drawImage(video, 0, 0, inputSize, inputSize);
   const imageData = offCtx.getImageData(0, 0, inputSize, inputSize);
@@ -191,12 +218,36 @@ function updateCounts(detections) {
   });
   countsList.innerHTML = '';
   const items = Array.from(countsByClass.entries()).sort((a, b) => b[1] - a[1]);
+  if (!items.length) {
+    const li = document.createElement('li');
+    li.classList.add('empty');
+    li.textContent = 'Sin detecciones todavía. Acerca un objeto o baja el umbral.';
+    countsList.appendChild(li);
+    totalEl.textContent = '0';
+    return;
+  }
   items.forEach(([label, count]) => {
     const li = document.createElement('li');
     li.innerHTML = `<span>${label}</span><span>${count}</span>`;
     countsList.appendChild(li);
   });
   totalEl.textContent = detections.length;
+}
+
+function updateStatusMessage(detections) {
+  if (!detections.length) {
+    statusMessage.textContent = 'Todo listo. Mueve la cámara o ajusta la confianza para ver detecciones.';
+    statusMessage.dataset.state = 'muted';
+    setBadge(inferenceStatus, 'Inferencias: sin objetos visibles', 'muted');
+    return;
+  }
+  const topDetection = detections[0];
+  const classCount = countsByClass.get(topDetection.label) || 1;
+  const confidence = (topDetection.score * 100).toFixed(1);
+  const plural = classCount > 1 ? `${classCount} ${topDetection.label}s` : `1 ${topDetection.label}`;
+  statusMessage.textContent = `¡Detectando ${plural}! Confianza destacada: ${confidence}%`;
+  statusMessage.dataset.state = 'success';
+  setBadge(inferenceStatus, `Inferencias: ${detections.length} objs • ${confidence}% ${topDetection.label}`, 'success');
 }
 
 function updateMetrics(delta) {
@@ -212,22 +263,30 @@ async function runInference() {
   if (!session || video.readyState < 2) return;
   const start = performance.now();
   const input = preprocess();
+  if (!input) return;
   const feeds = { images: input };
   const results = await session.run(feeds);
   const output = results[session.outputNames[0]];
   const detections = parseDetections(output, Number(confidenceInput.value), Number(iouInput.value));
   drawDetections(detections);
   updateCounts(detections);
+  updateStatusMessage(detections);
   inferenceCount += 1;
   const end = performance.now();
   updateMetrics(end - start);
+  if (inferenceCount === 1 && detections.length) {
+    setBadge(inferenceStatus, 'Inferencias: fluyen en vivo', 'success');
+  }
 }
 
 function loop(timestamp) {
   const delta = timestamp - lastInference;
   if (delta > 40) { // ~25 inferencias/segundo
     lastInference = timestamp;
-    runInference().catch((err) => log(`Inferencia falló: ${err.message}`));
+    runInference().catch((err) => {
+      setBadge(inferenceStatus, 'Inferencia falló', 'error');
+      log(`Inferencia falló: ${err.message}`);
+    });
   }
   requestAnimationFrame(loop);
 }
@@ -235,6 +294,11 @@ function loop(timestamp) {
 reloadBtn.addEventListener('click', () => {
   log('Recargando modelo...');
   loadModel();
+});
+
+clearLogsBtn.addEventListener('click', () => {
+  logsEl.textContent = '';
+  log('Registro limpiado.');
 });
 
 confidenceInput.addEventListener('input', updateThresholdDisplays);
