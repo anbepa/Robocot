@@ -54,11 +54,21 @@ body {
   color: var(--muted);
 }
 
+.subtitle {
+  max-width: 720px;
+}
+
 .thresholds {
   display: flex;
   gap: 1rem;
   align-items: center;
   flex-wrap: wrap;
+}
+
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
 }
 
 .thresholds label {
@@ -86,6 +96,65 @@ body {
   border-radius: 10px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.thresholds button.ghost {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.status-bar {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 0.25rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  border: 1px solid var(--border);
+  background: #0f1623;
+  color: var(--muted);
+}
+
+.badge[data-state='success'] {
+  background: rgba(74, 222, 128, 0.1);
+  color: #bbf7d0;
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.badge[data-state='warning'] {
+  background: rgba(251, 191, 36, 0.12);
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.badge[data-state='error'] {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.status-message {
+  background: linear-gradient(120deg, rgba(74, 222, 128, 0.08), rgba(79, 70, 229, 0.1));
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.status-message[data-state='muted'] {
+  background: #0f1623;
+  color: var(--muted);
 }
 
 .app-grid {
@@ -202,6 +271,12 @@ canvas {
   border: 1px solid var(--border);
   padding: 0.6rem 0.75rem;
   border-radius: 10px;
+}
+
+.counts-list li.empty {
+  justify-content: center;
+  color: var(--muted);
+  font-style: italic;
 }
 
 .logs {
